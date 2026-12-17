@@ -1,6 +1,8 @@
 package com.nagham.best;
 
 import android.Manifest;
+import android.app.Activity;
+import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
@@ -26,16 +28,10 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import androidx.annotation.NonNull;
-import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.app.ActivityCompat;
-import androidx.core.app.NotificationCompat;
-import androidx.core.content.ContextCompat;
-import androidx.media.app.NotificationCompat.MediaStyle;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-public class MainActivity extends AppCompatActivity {
+public class MainActivity extends Activity {
     private static final int REQ_AUDIO = 1001;
     private static final int REQ_NOTIF = 1002;
     private static final String CHANNEL_ID = "nagham_playback_channel";
@@ -94,7 +90,7 @@ public class MainActivity extends AppCompatActivity {
         if (!receiverRegistered) {
             IntentFilter filter = new IntentFilter(ACTION_TOGGLE_PLAY);
             Context appCtx = ctx.getApplicationContext();
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (Build.VERSION.SDK_INT >= 33) {
                 appCtx.registerReceiver(mediaControlReceiver, filter, Context.RECEIVER_EXPORTED);
             } else {
                 appCtx.registerReceiver(mediaControlReceiver, filter);
@@ -204,9 +200,9 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void requestPermissionsSequentially() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
+        if (Build.VERSION.SDK_INT >= 33) {
+            if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, REQ_NOTIF);
                 return;
             }
         }
@@ -214,19 +210,19 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void checkAndRequestAudioPermission() {
-        String perm = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+        String perm = Build.VERSION.SDK_INT >= 33
                 ? Manifest.permission.READ_MEDIA_AUDIO
                 : Manifest.permission.READ_EXTERNAL_STORAGE;
 
-        if (ContextCompat.checkSelfPermission(this, perm) == PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT < 23 || checkSelfPermission(perm) == PackageManager.PERMISSION_GRANTED) {
             sendAudioFilesToWebView();
         } else {
-            ActivityCompat.requestPermissions(this, new String[]{perm}, REQ_AUDIO);
+            requestPermissions(new String[]{perm}, REQ_AUDIO);
         }
     }
 
     @Override
-    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_NOTIF) {
             checkAndRequestAudioPermission();
@@ -249,7 +245,9 @@ public class MainActivity extends AppCompatActivity {
         };
         String sortOrder = MediaStore.Audio.Media.DATE_ADDED + " DESC, " + MediaStore.Audio.Media._ID + " DESC";
 
-        try (Cursor c = getContentResolver().query(uri, proj, null, null, sortOrder)) {
+        Cursor c = null;
+        try {
+            c = getContentResolver().query(uri, proj, null, null, sortOrder);
             if (c != null) {
                 int idCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID);
                 int titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE);
@@ -267,7 +265,10 @@ public class MainActivity extends AppCompatActivity {
                     arr.put(item);
                 }
             }
-        } catch (Exception ignored) {}
+        } catch (Exception ignored) {
+        } finally {
+            if (c != null) c.close();
+        }
 
         final String js = "window.onNativeAudioLoaded && window.onNativeAudioLoaded(" + arr.toString() + ");";
         webView.post(new Runnable() {
@@ -321,36 +322,46 @@ public class MainActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
+    @SuppressWarnings("deprecation")
     private static void showMediaNotification(Context ctx, String title, boolean isPlaying) {
         Context appCtx = ctx.getApplicationContext();
         initMediaSession(appCtx);
 
         Intent openAppIntent = new Intent(appCtx, MainActivity.class);
         openAppIntent.setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-        PendingIntent contentPi = PendingIntent.getActivity(
-                appCtx, 0, openAppIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
+        int flags = Build.VERSION.SDK_INT >= 23
+                ? PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+                : PendingIntent.FLAG_UPDATE_CURRENT;
+        PendingIntent contentPi = PendingIntent.getActivity(appCtx, 0, openAppIntent, flags);
 
         Intent toggleIntent = new Intent(ACTION_TOGGLE_PLAY);
         toggleIntent.setPackage(appCtx.getPackageName());
-        PendingIntent togglePi = PendingIntent.getBroadcast(
-                appCtx, 1, toggleIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
+        PendingIntent togglePi = PendingIntent.getBroadcast(appCtx, 1, toggleIntent, flags);
 
-        NotificationCompat.Builder builder = new NotificationCompat.Builder(appCtx, CHANNEL_ID)
-                .setSmallIcon(android.R.drawable.ic_media_play)
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26
+                ? new Notification.Builder(appCtx, CHANNEL_ID)
+                : new Notification.Builder(appCtx);
+
+        Notification.MediaStyle mediaStyle = new Notification.MediaStyle();
+        if (mediaSession != null) {
+            mediaStyle.setMediaSession(mediaSession.getSessionToken());
+        }
+        mediaStyle.setShowActionsInCompactView(0);
+
+        builder.setSmallIcon(android.R.drawable.ic_media_play)
                 .setContentTitle(title != null && !title.isEmpty() ? title : "Nagham")
                 .setContentText(isPlaying ? "يعمل الآن" : "متوقف مؤقتاً")
                 .setContentIntent(contentPi)
                 .setOngoing(isPlaying)
                 .setOnlyAlertOnce(true)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setStyle(mediaStyle)
+                .setVisibility(Notification.VISIBILITY_PUBLIC)
                 .addAction(
-                        isPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
-                        isPlaying ? "إيقاف مؤقت" : "تشغيل",
-                        togglePi
+                        new Notification.Action.Builder(
+                                isPlaying ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play,
+                                isPlaying ? "إيقاف مؤقت" : "تشغيل",
+                                togglePi
+                        ).build()
                 );
 
         NotificationManager nm = (NotificationManager) appCtx.getSystemService(Context.NOTIFICATION_SERVICE);
@@ -360,7 +371,7 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private static void createNotificationChannel(Context ctx) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+        if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(
                     CHANNEL_ID,
                     "تشغيل الصوتيات",
