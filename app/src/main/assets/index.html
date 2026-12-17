@@ -2163,7 +2163,7 @@ function flushProgressNow(force=false){
 
 window.addEventListener("pagehide",()=>{
   flushProgressNow(true);
-  if(currentUrl){try{URL.revokeObjectURL(currentUrl);}catch{}currentUrl=null;}
+  if(currentUrl){if(currentUrl.startsWith("blob:")){try{URL.revokeObjectURL(currentUrl);}catch{}}currentUrl=null;}
 });
 window.addEventListener("beforeunload",()=>{
   flushProgressNow(true);
@@ -2207,7 +2207,7 @@ async function autoPurgeDuplicatesToTrash(silent=false){
   const allMeta=await getAllFrom(STORE_META);
   if(allMeta.length<2)return 0;
 
-  const sorted=[...allMeta].sort((a,b)=>(a.addedAt||0)-(b.addedAt||0));
+  const sorted=allMeta.filter(x=>!x.nativeSource).sort((a,b)=>(a.addedAt||0)-(b.addedAt||0));
   const kept=[];
   const duplicates=[];
 
@@ -2227,7 +2227,7 @@ async function autoPurgeDuplicatesToTrash(silent=false){
       audio.pause();
       audio.removeAttribute("src");
       audio.load();
-      if(currentUrl){try{URL.revokeObjectURL(currentUrl);}catch{}currentUrl=null;}
+      if(currentUrl){if(currentUrl.startsWith("blob:")){try{URL.revokeObjectURL(currentUrl);}catch{}}currentUrl=null;}
       currentId=null;
     }
     if(lastListenedId===dup.id){
@@ -2461,9 +2461,17 @@ async function playTrackById(id,autoPlay=true){
     if(Number.isFinite(latestMeta.duration)&&latestMeta.duration>0)t.duration=latestMeta.duration;
   }
 
-  const fileRecord=await getOneFrom(STORE_FILES,t.id);
-  if(!fileRecord||!fileRecord.blob){
+  const fileRecord = t.nativeSource
+    ? null
+    : await getOneFrom(STORE_FILES, t.id);
+
+  if (!t.nativeSource && (!fileRecord || !fileRecord.blob)) {
     showToast("تعذر العثور على بيانات هذا الملف في التخزين");
+    return;
+  }
+
+  if (t.nativeSource && !t.nativeUri) {
+    showToast("رابط ملف الهاتف غير متاح. حدّث مكتبة الصوت.");
     return;
   }
 
@@ -2479,11 +2487,15 @@ async function playTrackById(id,autoPlay=true){
   const idx=tracks.findIndex(x=>x.id===t.id);
   updateMediaSessionMetadata(t,idx>=0?idx:0);
 
-  if(currentUrl){
-    try{URL.revokeObjectURL(currentUrl);}catch{}
-    currentUrl=null;
+  if (currentUrl && currentUrl.startsWith("blob:")) {
+    try { URL.revokeObjectURL(currentUrl); } catch {}
   }
-  currentUrl=URL.createObjectURL(fileRecord.blob);
+
+  currentUrl = t.nativeSource
+    ? t.nativeUri
+    : URL.createObjectURL(fileRecord.blob);
+
+  audio.setAttribute("data-title", t.name || "Nagham");
 
   const savedPosition=Number.isFinite(t.progress)&&t.progress>0?t.progress:0;
   let seekDone=false;
@@ -3400,6 +3412,59 @@ document.addEventListener("keydown",e=>{
   if(e.code==="Space"){e.preventDefault();$("playBtn").click();}
   else if(e.code==="ArrowRight"){$("forwardBtn").click();}
   else if(e.code==="ArrowLeft"){$("backBtn").click();}
+});
+
+
+/* ===== Native Android Audio Library Bridge ===== */
+window.addEventListener("nagham-audio-loaded", async function(event) {
+  try {
+    for (let i = 0; !db && i < 40; i++) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    if (!db) {
+      showToast("Failed to open library DB");
+      return;
+    }
+    const incoming = Array.isArray(event.detail) ? event.detail : [];
+    const valid = incoming.filter(x => x && x.id != null && x.url);
+    const ids = new Set(valid.map(x => "native-" + String(x.id)));
+    const existing = await getAllFrom(STORE_META);
+    for (const old of existing) {
+      if (old.nativeSource && !ids.has(old.id)) {
+        await delFrom(STORE_META, old.id);
+      }
+    }
+    for (const item of valid) {
+      const id = "native-" + String(item.id);
+      const previous = await getOneFrom(STORE_META, id);
+      const dateSeconds = Number(item.dateAdded || 0);
+      const addedAt = dateSeconds > 0
+        ? dateSeconds * 1000
+        : (previous?.addedAt || Date.now());
+      await putTo(STORE_META, {
+        ...(previous || {}),
+        id,
+        name: String(item.title || item.name || "Audio"),
+        size: 0,
+        duration: Math.max(0, Number(item.duration || 0) / 1000),
+        progress: previous?.progress || 0,
+        addedAt,
+        updatedAt: Date.now(),
+        nativeUri: String(item.url),
+        nativeSource: true
+      });
+    }
+    await refreshData();
+    if (valid.length) {
+      showToast("Found " + valid.length + " audio files");
+    } else {
+      showToast("No audio files found");
+    }
+    window.naghamNativeTracks = valid;
+  } catch (error) {
+    console.error("Nagham native library error:", error);
+    showToast("Error loading phone audio");
+  }
 });
 
 /* التشغيل الأولي */

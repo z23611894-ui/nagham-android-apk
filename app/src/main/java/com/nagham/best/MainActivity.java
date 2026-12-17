@@ -258,6 +258,7 @@ public class MainActivity extends Activity {
                 int titleCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.TITLE);
                 int nameCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME);
                 int durCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION);
+                int dateCol = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DATE_ADDED);
                 while (c.moveToNext()) {
                     long id = c.getLong(idCol);
                     Uri contentUri = ContentUris.withAppendedId(uri, id);
@@ -266,11 +267,13 @@ public class MainActivity extends Activity {
                     item.put("title", c.getString(titleCol));
                     item.put("name", c.getString(nameCol));
                     item.put("duration", c.getLong(durCol));
+                    item.put("dateAdded", c.getLong(dateCol));
                     item.put("url", contentUri.toString());
                     arr.put(item);
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            android.util.Log.e("NaghamAudio", "MediaStore query failed", e);
         } finally {
             if (c != null) c.close();
         }
