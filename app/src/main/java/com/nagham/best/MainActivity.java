@@ -39,6 +39,7 @@ public class MainActivity extends Activity {
     private static final String ACTION_TOGGLE_PLAY = "com.nagham.best.ACTION_TOGGLE_PLAY";
 
     private WebView webView;
+    private boolean permissionsRequestStarted = false;
     private static MediaPlayer sharedPlayer;
     private static MediaSession mediaSession;
     private static String lastPlayedUrl = "";
@@ -72,6 +73,7 @@ public class MainActivity extends Activity {
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(true);
+        s.setAllowContentAccess(true);
         s.setMediaPlaybackRequiresUserGesture(false);
 
         webView.addJavascriptInterface(new NativeBridge(), "NaghamBridge");
@@ -79,7 +81,10 @@ public class MainActivity extends Activity {
         webView.setWebViewClient(new WebViewClient() {
             @Override
             public void onPageFinished(WebView view, String url) {
-                requestPermissionsSequentially();
+                if (!permissionsRequestStarted) {
+                    permissionsRequestStarted = true;
+                    requestPermissionsSequentially();
+                }
             }
         });
 
@@ -271,6 +276,7 @@ public class MainActivity extends Activity {
         }
 
         final String js = "window.onNativeAudioLoaded && window.onNativeAudioLoaded(" + arr.toString() + ");";
+        if (webView == null) return;
         webView.post(new Runnable() {
             @Override
             public void run() {

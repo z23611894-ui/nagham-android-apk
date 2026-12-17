@@ -16,10 +16,6 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme"
         android:usesCleartextTraffic="false">
-        <service
-            android:name=".NaghamMediaService"
-            android:exported="false"
-            android:foregroundServiceType="mediaPlayback" />
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
