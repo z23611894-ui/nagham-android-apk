@@ -28,6 +28,9 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import androidx.webkit.WebViewAssetLoader;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -39,6 +42,7 @@ public class MainActivity extends Activity {
     private static final String ACTION_TOGGLE_PLAY = "com.nagham.best.ACTION_TOGGLE_PLAY";
 
     private WebView webView;
+private WebViewAssetLoader assetLoader;
     private boolean permissionsRequestStarted = false;
     private static MediaPlayer sharedPlayer;
     private static MediaSession mediaSession;
@@ -72,13 +76,23 @@ public class MainActivity extends Activity {
         WebSettings s = webView.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);
-        s.setAllowFileAccess(true);
+        s.setAllowFileAccess(false);
         s.setAllowContentAccess(true);
         s.setMediaPlaybackRequiresUserGesture(false);
 
         webView.addJavascriptInterface(new NativeBridge(), "NaghamBridge");
 
+        assetLoader = new WebViewAssetLoader.Builder()
+                .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+                .build();
+
         webView.setWebViewClient(new WebViewClient() {
+            @Override
+            public WebResourceResponse shouldInterceptRequest(
+                    WebView view, WebResourceRequest request) {
+                return assetLoader.shouldInterceptRequest(request.getUrl());
+            }
+
             @Override
             public void onPageFinished(WebView view, String url) {
                 if (!permissionsRequestStarted) {
@@ -88,7 +102,7 @@ public class MainActivity extends Activity {
             }
         });
 
-        webView.loadUrl("file:///android_asset/index.html");
+        webView.loadUrl("https://appassets.androidplatform.net/assets/index.html");
     }
 
     private static void registerMediaReceiver(Context ctx) {
@@ -240,7 +254,9 @@ public class MainActivity extends Activity {
 
     private void sendAudioFilesToWebView() {
         JSONArray arr = new JSONArray();
-        Uri uri = MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
+        Uri uri = Build.VERSION.SDK_INT >= 29
+                ? MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+                : MediaStore.Audio.Media.EXTERNAL_CONTENT_URI;
         String[] proj = {
                 MediaStore.Audio.Media._ID,
                 MediaStore.Audio.Media.TITLE,
@@ -278,14 +294,24 @@ public class MainActivity extends Activity {
             if (c != null) c.close();
         }
 
-        final String js = "window.onNativeAudioLoaded && window.onNativeAudioLoaded(" + arr.toString() + ");";
+        final String payload = arr.toString();
+        final String js =
+                "(function(){"
+                + "var data=" + org.json.JSONObject.quote(payload) + ";"
+                + "var attempts=0;"
+                + "function deliver(){"
+                + "if(typeof window.onNativeAudioLoaded==='function'){"
+                + "window.onNativeAudioLoaded(JSON.parse(data));"
+                + "}else if(attempts++<40){setTimeout(deliver,250);}"
+                + "else{console.error('Nagham: audio receiver not ready');}"
+                + "}"
+                + "deliver();"
+                + "})();";
+
+        android.util.Log.i("NaghamAudio", "MediaStore files found: " + arr.length());
+
         if (webView == null) return;
-        webView.post(new Runnable() {
-            @Override
-            public void run() {
-                webView.evaluateJavascript(js, null);
-            }
-        });
+        webView.post(() -> webView.evaluateJavascript(js, null));
     }
 
     private static void togglePlaybackFromNotification(Context ctx) {
