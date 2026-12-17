@@ -3452,6 +3452,7 @@ document.addEventListener("keydown",e=>{
 })();
 </script>
 
+
 <style id="nagham-ui-patch">
   html, body {
     overflow-y: auto !important;
@@ -3466,51 +3467,50 @@ document.addEventListener("keydown",e=>{
     background: rgba(120, 144, 156, 0.75) !important;
     border-radius: 8px !important;
   }
+  input[type="file"], [id*="import" i], [class*="import" i], button[onclick*="import" i], label[for*="import" i] {
+    display: none !important;
+  }
   #nagham-side-scrubber {
     position: fixed;
     top: 32%;
-    right: 4px;
+    right: 6px;
     z-index: 999998;
     display: flex;
     flex-direction: column;
     align-items: center;
     gap: 8px;
     padding: 8px 4px;
-    background: rgba(15, 23, 42, 0.55);
+    background: rgba(15, 23, 42, 0.65);
     border-radius: 16px;
-    backdrop-filter: blur(4px);
   }
   #nagham-side-scrubber button {
-    width: 28px;
-    height: 28px;
+    width: 30px;
+    height: 30px;
     border: none;
     border-radius: 50%;
-    background: rgba(255, 255, 255, 0.16);
+    background: rgba(255, 255, 255, 0.2);
     color: #ffffff;
-    font-size: 13px;
+    font-size: 14px;
     font-weight: bold;
-    line-height: 1;
     cursor: pointer;
-    touch-action: manipulation;
   }
   #nagham-last-track-btn {
     position: fixed;
     bottom: 20px;
     left: 20px;
     z-index: 999999;
-    padding: 12px 16px;
+    padding: 12px 18px;
     border: none;
     border-radius: 999px;
     background: #1e88e5;
     color: #ffffff;
     font-size: 14px;
     font-weight: bold;
-    box-shadow: 0 6px 18px rgba(0,0,0,0.35);
+    box-shadow: 0 6px 18px rgba(0,0,0,0.4);
     cursor: pointer;
-    touch-action: manipulation;
   }
 </style>
-<div id="nagham-side-scrubber" aria-label="اختصار التمرير">
+<div id="nagham-side-scrubber">
   <button id="nagham-top-btn" type="button" title="أعلى القائمة">▲</button>
   <button id="nagham-bottom-btn" type="button" title="أسفل القائمة">▼</button>
 </div>
@@ -3519,64 +3519,52 @@ document.addEventListener("keydown",e=>{
 (function() {
   const LAST_KEY = "nagham_last_played_track_v1";
 
-  function notifyNativePlay(el) {
-    const src = (el && (el.currentSrc || el.src)) || "";
-    const title = (el && (el.getAttribute("data-title") || el.title)) || "Nagham";
+  function sendPlayState(el) {
+    if (!el || el.tagName !== "AUDIO") return;
+    const src = el.currentSrc || el.src || "";
+    const title = el.getAttribute("data-title") || el.title || "Nagham";
+    const durMs = (isFinite(el.duration) && el.duration > 0) ? Math.floor(el.duration * 1000) : 0;
+    const posMs = (isFinite(el.currentTime) && el.currentTime >= 0) ? Math.floor(el.currentTime * 1000) : 0;
     if (src) {
-      try { localStorage.setItem(LAST_KEY, src); } catch (e) {}
+      try { localStorage.setItem(LAST_KEY, src); } catch (err) {}
       if (window.NaghamBridge && typeof window.NaghamBridge.onTrackPlay === "function") {
-        window.NaghamBridge.onTrackPlay(src, title);
+        window.NaghamBridge.onTrackPlay(src, title, durMs, posMs);
       }
     }
   }
 
-  function notifyNativePause(el) {
-    const title = (el && (el.getAttribute("data-title") || el.title)) || "Nagham";
-    if (window.NaghamBridge && typeof window.NaghamBridge.onTrackPause === "function") {
-      window.NaghamBridge.onTrackPause(title);
-    }
-  }
-
-  document.addEventListener("play", function(e) {
-    if (e.target && e.target.tagName === "AUDIO") notifyNativePlay(e.target);
-  }, true);
-
+  document.addEventListener("play", function(e) { sendPlayState(e.target); }, true);
+  document.addEventListener("seeked", function(e) { if (e.target && !e.target.paused) sendPlayState(e.target); }, true);
   document.addEventListener("pause", function(e) {
-    if (e.target && e.target.tagName === "AUDIO") notifyNativePause(e.target);
-  }, true);
-
-  function jumpToLastTrack() {
-    let saved = "";
-    try { saved = localStorage.getItem(LAST_KEY) || ""; } catch (e) {}
-    if (!saved) return;
-    const candidates = Array.from(document.querySelectorAll("[data-src], [data-url], [data-index], audio, .track, .item, li"));
-    const match = candidates.find(el => {
-      const dSrc = el.getAttribute("data-src") || el.getAttribute("data-url") || "";
-      const dIdx = el.getAttribute("data-index") || "";
-      return (saved && (dSrc === saved || dIdx === saved)) || (el.tagName === "AUDIO" && (el.currentSrc === saved || el.src === saved));
-    });
-    if (match) {
-      match.scrollIntoView({ behavior: "smooth", block: "center" });
+    const el = e.target;
+    if (el && el.tagName === "AUDIO") {
+      const title = el.getAttribute("data-title") || el.title || "Nagham";
+      const posMs = (isFinite(el.currentTime) && el.currentTime >= 0) ? Math.floor(el.currentTime * 1000) : 0;
+      if (window.NaghamBridge && typeof window.NaghamBridge.onTrackPause === "function") {
+        window.NaghamBridge.onTrackPause(title, posMs);
+      }
     }
-  }
+  }, true);
 
   window.addEventListener("DOMContentLoaded", function() {
     const topBtn = document.getElementById("nagham-top-btn");
     const botBtn = document.getElementById("nagham-bottom-btn");
     const lastBtn = document.getElementById("nagham-last-track-btn");
-
-    if (topBtn) {
-      topBtn.addEventListener("click", function() {
-        window.scrollTo({ top: 0, behavior: "smooth" });
-      });
-    }
-    if (botBtn) {
-      botBtn.addEventListener("click", function() {
-        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" });
-      });
-    }
+    if (topBtn) topBtn.addEventListener("click", function() { window.scrollTo({ top: 0, behavior: "smooth" }); });
+    if (botBtn) botBtn.addEventListener("click", function() { window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "smooth" }); });
     if (lastBtn) {
-      lastBtn.addEventListener("click", jumpToLastTrack);
+      lastBtn.addEventListener("click", function() {
+        let saved = "";
+        try { saved = localStorage.getItem(LAST_KEY) || ""; } catch (err) {}
+        if (!saved) return;
+        const els = Array.from(document.querySelectorAll("[data-src], [data-url], [data-index], audio, .track, .item, li"));
+        const match = els.find(function(el) {
+          const dSrc = el.getAttribute("data-src") || el.getAttribute("data-url") || "";
+          const dIdx = el.getAttribute("data-index") || "";
+          return dSrc === saved || dIdx === saved || (el.tagName === "AUDIO" && (el.currentSrc === saved || el.src === saved));
+        });
+        if (match) match.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
     }
   });
 
